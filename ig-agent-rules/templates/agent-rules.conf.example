@@ -22,10 +22,13 @@ max_bytes = 32768
 # Always-on rules are split into chunks of at most chunk_bytes; file_limit is agy's per-file limit.
 chunk_bytes = 20000
 file_limit = 24000
-# "## " sections moved into one model_decision rule that agy reads only when needed ("|"-separated).
-on_demand_sections = Dispatcher | Release checklist
-on_demand_name = on-demand
-on_demand_description = MyProject coordination-only rules: dispatching agents, host gates, release. Read before doing any of those.
+# Leave the on-demand split off unless the probe's fourth answer shows a rule (often ~/.gemini/GEMINI.md)
+# excluded by agy's shared budget; install checks only the per-file limit.
+# Sections moved there load only when agy decides they are relevant, so never move a rule every task needs.
+# "## " sections moved into one model_decision rule ("|"-separated):
+# on_demand_sections = Dispatcher | Release checklist
+# on_demand_name = on-demand
+# on_demand_description = MyProject coordination-only rules: dispatching agents, host gates, release. Read before doing any of those.
 
 [links]
 # <file next to the private source> = <path in the checkout>; symlinked if present.

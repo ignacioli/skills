@@ -73,6 +73,10 @@ echo "hand-written" > $RULES/demo-private-notes.md
 $AR install >/dev/null 2>&1
 check "stale generated chunk removed" '[[ ! -e $RULES/demo-private-9.md ]]'
 check "hand-written rule kept"   '[[ -f $RULES/demo-private-notes.md ]]'
+grep -v '^on_demand_' .agent-rules.conf > "$T/no-on-demand.conf"
+out3="$(AGENT_RULES_CONF="$T/no-on-demand.conf" $AR install 2>&1)"
+check "on-demand off by default" '[[ ! -e $RULES/demo-private-dispatch.md ]] && ! grep -q "trigger: model_decision" $RULES/demo-private-*.md && grep -q "Dispatch-only" $RULES/demo-private-[0-9].md && ! has "section not found" "$out3"'
+$AR install >/dev/null 2>&1
 
 # --- overwrite safety ---
 rm .cursor/rules/private.mdc; echo "my own cursor rule" > .cursor/rules/private.mdc
