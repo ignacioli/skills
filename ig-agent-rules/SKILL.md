@@ -72,11 +72,16 @@ Measured facts and the exact probe commands per tool are in [references/tool-loa
 - **Claude Code**: a user-level SessionStart hook that runs `install --hook` in the current checkout. The script reads its config and the private source from the primary checkout, so a fresh worktree is covered as long as the hook calls the skill by absolute path. Example for `~/.claude/settings.json` (`hooks.SessionStart[].hooks[]`, type `command`):
 
   ```sh
-  git rev-parse --show-toplevel >/dev/null 2>&1 || exit 0; python3 "<skill-dir>/scripts/agent_rules.py" install --hook; exit 0
+  git rev-parse --show-toplevel >/dev/null 2>&1 || exit 0; s="<skill-dir>/scripts/agent_rules.py"; [ -f "$s" ] && python3 "$s" install --hook; exit 0
   ```
 
   Without a config the command is silent, so it is safe for every repository.
-- **Worktrees**: call `install` from the repository's worktree bootstrap script (for example `ig-worktree-gate`'s `bootstrap-local-worktree.sh`, as an "if present" step).
+- **Worktrees**: `ig-worktree-gate`'s `bootstrap-local-worktree.sh` runs `.handoff/bin/private-rules.sh` when it exists. Create that gitignored one-line wrapper on the primary checkout (`.handoff/` is linked into every worktree):
+
+  ```sh
+  #!/usr/bin/env bash
+  exec python3 "<skill-dir>/scripts/agent_rules.py" install "$@"
+  ```
 - **Codex, Cursor, agy** have no session-start hook. In a fresh worktree, or right after a rules change when no Claude session ran, start the session with the opening prompt in [templates/opening-prompt.md](templates/opening-prompt.md).
 
 ## Probe

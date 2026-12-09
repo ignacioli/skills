@@ -98,6 +98,7 @@ Then run bootstrap from the worktree to wire and re-audit. Commit only if the us
 ## Hard guards
 
 - Relative symlinks from the current worktree to the primary checkout. Skip missing sources.
+- After linking (and on the primary checkout), the script runs `.handoff/bin/private-rules.sh` if it exists and is executable. That gitignored, machine-local hook is where a project generates private agent rules (see `ig-agent-rules`); a failure there only warns.
 - If the destination exists and is a real directory, stop and report; `--force` backs it up. `--force` is invalid on the primary checkout.
 - Link listed **runtime subtrees** only (for example `.codex/agents`, not all of `.codex/`).
 - A separate repository linked into this one (for example `specs` symlinked to another repo) is a **different git repo**; do not run this bootstrap there.
