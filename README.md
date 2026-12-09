@@ -13,6 +13,15 @@ A read-only patrol for an AI agent (Codex, Cursor, OpenCode, a Claude sub-sessio
 - **Dependencies**: `bash`, `git`, `python3` (standard library only), `ps`. Project specifics (scope, forbidden paths, test and log patterns) are passed as options or a `.long-task-watch.conf` file; defaults cover common test file names for Swift, Go, TypeScript/JavaScript, Python, Java/Kotlin and Ruby.
 - **Writes**: nothing, except a `--state` snapshot at a path you give outside the worktree.
 
+### [ig-agent-rules](ig-agent-rules/SKILL.md)
+
+Keeps every coding agent on the same rules when a repository's public `AGENTS.md` is deliberately slim and the process rules live in a separate private repository. One private source is generated into what each tool actually reads: a `CLAUDE.local.md` symlink for Claude Code, an `AGENTS.override.md` concatenation for Codex (the override replaces `AGENTS.md`), an `alwaysApply` rule for Cursor, and size-capped `.agents/rules/` chunks plus one on-demand rule for Antigravity CLI (which silently drops global rules over its budget). A three-point probe proves each tool loaded the public rules, the middle of the private rules and its last line. Optional git hooks block direct commits on the primary branch, AI tool names in branch names, private repository references and AI attribution trailers.
+
+- **Triggers when**: landing the scheme on a repository, checking that agents load the private rules, after changing those rules or upgrading an agent CLI, or installing the commit guards.
+- **Contents**: workflow in `SKILL.md`; [scripts/agent_rules.py](ig-agent-rules/scripts/agent_rules.py) (`install`, `status`, `install-hooks`, `probe-prompt`, `probe-check`, and the hook entry points); [scripts/test.sh](ig-agent-rules/scripts/test.sh) (self-test in throwaway repositories); [templates/](ig-agent-rules/templates) (config example, opening prompts for sessions without a start hook); [references/tool-loading.md](ig-agent-rules/references/tool-loading.md) (measured loading behaviour and probe commands per tool).
+- **Dependencies**: `git`, `python3` (standard library only); `gitleaks` optional. Project values (private source path, agy on-demand sections, hook patterns, probe questions) live in an untracked INI config per repository.
+- **Writes**: only gitignored files in the checkout, and the two hooks when asked.
+
 ### [ig-design-system](ig-design-system/SKILL.md)
 
 A component-first visual workflow for UI work. Tokens fix values; a written component **anatomy** fixes structure. The skill classifies every UI change by design delta (0→1, revision, spec backfill, drift repair), requires a component spec before dependent code, and verifies bottom-up (tokens, component contract, page composition) so humans only review where judgment is needed. Two further branches cover what happens before and after implementation, sharing one **geometry contract** (what a text, icon, touch-target or full-width box is, on the design side and in code):
