@@ -1,0 +1,58 @@
+# ig-agent-rules config (INI). Keep it out of git: put it at <primary>/.agent-rules.conf and
+# add that path to .gitignore, or at <primary>/.handoff/agent-rules.conf if .handoff/ is ignored,
+# or point AGENT_RULES_CONF at it. Values are read literally (no interpolation, no inline comments).
+
+[rules]
+# Private rules file. A relative path is resolved against the primary checkout.
+source = specs/agent-rules/private.md
+# Lowercase name used in generated file names (agy: <name>-private-1.md ...).
+name = myproject
+# Human-readable name used in generated headers.
+title = MyProject
+# Optional: a path that must exist in the checkout, so the tool never acts on another repository.
+marker = AGENTS.md
+# Which tools to generate for: claude codex cursor agy
+tools = claude codex cursor agy
+
+[codex]
+# Must equal project_doc_max_bytes in ~/.codex/config.toml (Codex default 32768).
+max_bytes = 32768
+
+[agy]
+# Always-on rules are split into chunks of at most chunk_bytes; file_limit is agy's per-file limit.
+chunk_bytes = 20000
+file_limit = 24000
+# "## " sections moved into one model_decision rule that agy reads only when needed ("|"-separated).
+on_demand_sections = Dispatcher | Release checklist
+on_demand_name = on-demand
+on_demand_description = MyProject coordination-only rules: dispatching agents, host gates, release. Read before doing any of those.
+
+[links]
+# <file next to the private source> = <path in the checkout>; symlinked if present.
+# constitution.md = .specify/memory/constitution.md
+
+[hooks]
+# auto: run gitleaks if installed; required: block when missing; off: skip.
+gitleaks = auto
+protected_branches = main master
+branch_forbidden_tokens = claude codex cursor copilot gemini agent ai
+# Blocks added lines matching this regex (use (?i) for case-insensitive).
+private_ref_pattern = (?i)myorg/private-specs|\bspecs#\d+
+# Warns (never blocks) when added lines in matching paths carry process IDs.
+process_id_pattern = \b(T\d{3}|D-\d+)\b
+process_id_paths = \.md$
+process_id_exclude = ^docs/decisions/
+# Blocks commit messages matching this regex, in addition to AI attribution trailers.
+commit_msg_private_pattern = (?i)myorg/private-specs/(issues|pull)|\bspecs#\d+
+# Set to no to allow Co-Authored-By and similar trailers.
+block_ai_attribution = yes
+
+[probe]
+# Three facts: one from the public rules, one from the middle of the private rules,
+# one from the very end of the private rules. a1..a3 are substrings expected in the answer.
+q1 = Under the "Commits" heading of the project AGENTS.md, what is the one-line rule?
+a1 = one concern
+q2 = Who approves screenshot baselines?
+a2 = maintainer
+q3 = What is the last rule in the private rules file?
+a3 = line width

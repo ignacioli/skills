@@ -1,0 +1,6 @@
+interface:
+  display_name: "ig-agent-rules"
+  short_description: "Public/private agent rules generated per tool, a loading probe, and commit guards"
+  default_prompt: "Use $ig-agent-rules to check that this repository's private agent rules are installed for every tool."
+policy:
+  allow_implicit_invocation: true
