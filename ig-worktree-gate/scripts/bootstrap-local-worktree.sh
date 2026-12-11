@@ -73,6 +73,13 @@ link_one() {
     return 0
   fi
 
+  # A path git already tracks is checked out into every worktree, so there is
+  # nothing to link. Replacing it would turn tracked files into a symlink.
+  if [[ -n "$(git -C "$current" ls-files -- "$dest" 2>/dev/null | head -n 1)" ]]; then
+    echo "skip    $dest  (tracked by git)"
+    return 0
+  fi
+
   mkdir -p "$(dirname "$dest")"
 
   if [[ -L "$dest" ]]; then
