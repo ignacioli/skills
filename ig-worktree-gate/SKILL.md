@@ -38,7 +38,7 @@ When skipped, say nothing about the gate and continue the task.
 
 **Audit** (default): starting/resuming work, `git worktree add`, "check git environment", "keep main clean".
 
-**Land**: the user asks to apply this policy to a repository that has no bootstrap script yet.
+**Land**: the user asks to apply this policy to a repository that has no bootstrap script yet, or accepts the offer made when the audit is BLOCKED for that reason.
 
 ## Audit (every run)
 
@@ -55,7 +55,7 @@ bash "<skill-dir>/scripts/audit.sh" "$REPO"
 | `GATE_PROTECTED=yes` and the user task needs tracked-file edits | **BLOCKED.** Create a topic worktree from up-to-date `origin/main` (or the repo's primary). Do not edit the primary checkout. `cwd` for later commands is the new worktree. Cursor `move_agent_to_root` may fail; use absolute paths. Then re-run audit. |
 | `GATE_PROTECTED=yes` and the task is read-only | `GATE: PASS` with note: primary is read-only this turn. |
 | Not primary, `GATE_BOOTSTRAP` is a path | `cd` that worktree, run `bash "$GATE_BOOTSTRAP"` (idempotent), re-run audit. |
-| Not primary, `GATE_BOOTSTRAP=missing`, and `GATE_MISSING` is non-empty | **BLOCKED** unless the user asked to **land**. Do not invent a link list. |
+| Not primary, `GATE_BOOTSTRAP=missing`, and `GATE_MISSING` is non-empty | **BLOCKED**: most likely a new repository that has not landed this policy yet. Explain it as in [When BLOCKED](#when-blocked) and offer **Land**; run it only on the user's yes. Do not invent a link list. |
 | Not primary, bootstrap present or nothing to link, `GATE_MISSING` empty | `GATE: PASS`. Continue the user's task in this worktree. |
 
 Gitignored-only edits on the primary checkout (`.handoff/`, local skills) are allowed. Tracked files are not.
@@ -78,7 +78,20 @@ missing links: (none) | …
 next: …
 ```
 
-## Land (only when asked)
+## When BLOCKED
+
+Do not just print the status block. Work out the cause from the audit facts, then tell the user in two or three short, friendly lines: what is wrong, why, and the one next step. Offer the step as a single yes/no question; never run a repo-changing step unasked.
+
+| Cause (from the facts) | Say, in the user's language |
+|------|------|
+| `GATE_BOOTSTRAP=missing` and `GATE_MISSING` non-empty | This looks like a repository that has not used `ig-worktree-gate` before. The first time needs a one-off **land**: add `scripts/bootstrap-local-worktree.sh` and an `AGENTS.md` pointer on a topic branch, then link the ignored local dirs (`GATE_MISSING`). Land now? |
+| bootstrap was run but `GATE_MISSING` is still non-empty | Some local tool dirs (`GATE_MISSING`) could not be linked. Show the script's error in one line and say what it needs. |
+| bootstrap reports a real directory blocking a link | A real directory sits where a link should go. It is left untouched; `--force` backs it up and replaces it. Use `--force`? |
+| `GATE_PROTECTED=yes` | You are on the protected primary branch. Create a topic worktree first. |
+
+If none fits, show the raw facts and ask. Keep the status block, but put the plain explanation after it.
+
+## Land (when asked, or offered and accepted)
 
 Copy the template into `$REPO` **on a topic branch / worktree**, never on primary:
 
