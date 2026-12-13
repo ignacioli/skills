@@ -62,8 +62,8 @@ Default levels. The right-hand column is the first thing to check before believi
 | `file_churn` (same file in ≥ 2 recent commits) | none | ≥ 3 of last 8 | ≥ 5 of last 8 for a file not meant to be central | Manifests and map/index files every phase must update (listed in `file_churn` always; ignore the expected ones) |
 | `log_file_mentions` | < 5 | 5–14 | ≥ 15 for one file while `commits_since_base` does not move | The agent reading a file repeatedly is not editing it; weak signal |
 | `commits_since_base` and `tasks_done` unchanged across 3 patrols | | 2 patrols | 3 patrols (≈ 1 h at 20 min) with live CPU or growing files | A single big task with a long test cycle; commit only at checkpoints |
-| `test_to_source_ratio` | ≤ 1 | 1–2 | > 2, or `inf` with `test_added_lines` > 200 | Task is test-only (a test-writing phase); source added mostly in non-code files |
-| `new_test_infra_count`, `new_test_dirs_count` | 0 | 1 | ≥ 2, or any not named in the plan | The plan explicitly asked for a fixture/seed file |
+| `test_to_source_ratio` | ≤ 1 | 1–2 | > 2, or `inf` with `test_added_lines` > 200 | Task is test-heavy by design (porting logic with its tests, a test-writing phase); source added mostly in non-code files. Do not use this row as a signal for such tasks (see Calibrate before you alarm) |
+| `new_test_infra_count`, `new_test_dirs_count` | 0 | 1 named in the plan | ≥ 2, or 1 not named in the plan | The plan explicitly asked for a fixture/seed file |
 | `assert_lines_deleted` | 0 | | ≥ 1 | Deleted test for deleted code; check the commit message. A pure `assert_lines_modified` is Watch when the task changes expected behaviour, Needs-human when no spec change explains it |
 | `skip_markers_added_count`, `commented_out_assertions_added_count` | 0 | | ≥ 1 | Skip added for a platform-only test that the plan allows |
 | `uncommitted_files` large and `last_commit_age_s` large | commit every phase | 20+ files, 60+ min | 40+ files, 120+ min uncommitted | Agent commits only at a checkpoint, by design |
@@ -74,9 +74,32 @@ Interpretation notes:
 - `file_churn` counts commits since base only (at most `--recent`); `log_file_mentions` counts file basenames (≥ 8 chars) in the last `--tail` log lines. Both are best-effort and say nothing about uncommitted edits.
 - Pass/fail markers are generic words (`passed`, `FAIL`, ...). A climbing `tail_fail_markers` with flat `total_pass_markers` over two patrols is a loop; a single high count is just a noisy log.
 
+## Beyond the facts
+
+The table sees activity, not direction. These practices cover what it cannot.
+
+**Start budget.** Before the run, record one line: `deliverable | validation and its cost | expected rounds and duration | stop condition`. Each patrol compares elapsed time with it: at 1.0× check the direction (is the current path still the cheapest way to the deliverable?), at 1.5× a human decides. This is the only signal for "every step looks normal but the whole is too slow".
+
+**Validation fits the task.** Logic work is proven by unit tests. Visual or layout work with no rendering-test foundation is proven by a one-off manual or screenshot checklist, not by a new measurement harness. A measurement, probe or harness the budget line did not list is Needs-human: `new_test_infra_count` counts it only when the file matches an infra glob or is a non-test-named script/data file under a test path, so also read the new test file names in the diff (add `--infra-glob` for the project's habit). The same test failing repeatedly means the validation choice is wrong, not the code.
+
+**Calibrate before you alarm.** Run a new or tightened threshold in shadow (record, do not report) for one phase and replay it on at least one healthy run and one problem run. More than 2 false alarms on the healthy run with no true hit means the signal stays record-only. `test_to_source_ratio` is not a signal when the task is test-heavy by design.
+
+**Pause self-check.** When the human says "pause and self-check", the asked agent goes read-only: no writes, tests or dispatches. It answers seven questions, then waits, without defending itself or fixing first:
+1. Goal and budget, verbatim.
+2. Actual time, rounds and gate runs.
+3. Approaches tried and their results.
+4. Current hypothesis, its evidence, and hypotheses already disproved.
+5. Which signals fired.
+6. Is the current path still the cheapest validation, and what are the alternatives?
+7. Options and one recommendation.
+
+**Handover narrative.** An agent that may be replaced keeps a notes file as it works: decisions, disproved hypotheses, the current bad point. The successor reads the notes first, plus narrative passages extracted from the predecessor's log (the agent's own prose only, not tool output or file contents), so it does not restart from the same bad point.
+
+**Friction ledger.** At each phase end count patrol wake-ups: total, with a new signal, with a true hit. A signal that keeps waking people without true hits is demoted, so the patrol does not become the friction it watches for.
+
 ## Patrol
 
-One-off: run the script, apply the table, report. Recurring: use a timer and keep `--state` constant so deltas appear.
+One-off: run the script, apply the table, compare elapsed time with the start budget, report. Recurring: use a timer and keep `--state` constant so deltas appear.
 
 - Interval 15–20 minutes. Shorter wastes tokens, longer lets a loop run an hour.
 - Claude Code: schedule with `CronCreate` (`*/20 * * * *`) or `/loop 20m`; a cron or launchd job works for other setups.
@@ -85,7 +108,7 @@ One-off: run the script, apply the table, report. Recurring: use a timer and kee
 ```
 Run ig-agent-watch for <worktree> (base <commit>, logs <paths>, scope <globs>, forbid <globs>,
 task-file <path>, pid-pattern <regex>, state <path outside worktree>).
-Apply the reading table. Report per the format; do not touch the agent or the worktree.
+Apply the reading table and compare elapsed time with the start budget (<budget line>). Report per the format; do not touch the agent or the worktree.
 ```
 
 ## Report format
