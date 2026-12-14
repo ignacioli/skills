@@ -15,6 +15,9 @@ HOST_LOCK=${HOST_LOCK:-}                         # a directory; while it exists,
 # --- timing (seconds; defaults shown) ---------------------------------------------------------------------
 # IDLE_LIMIT=300  POLL=30  CHECK_AT="600 1200 1800 2400 3000"  CAP_AT=3600  EARLY_WINDOW=600  BUDGET_UNIT=60
 # CHECK_WAKE=1 wakes at every check point (default: only on stall)
+# EARLY_WAKE=1 makes an EARLY signature wake (default: only a SHADOW record; it produced mostly noise)
+# READONLY_ROLES="review readonly"   runs started with --role <one of these> never wake CHECK-STALL
+# RECONNECT_WINDOW=360  RECONNECT_RE='Reconnecting\.\.\. ?[0-9]+/[0-9]+'   silence after a retry line is not IDLE (set the window above the agent's backoff)
 # LOOP_N=3  GATELOOP_N=3   (2 is only ever recorded as SHADOW; lowering these produced false alarms in a backtest)
 
 # --- gate audit (optional): one JSON object per line written by your test/build gate ----------------------------

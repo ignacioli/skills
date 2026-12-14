@@ -26,7 +26,7 @@ for f in glob.glob(prefix + "*.ack"):
     runs.add(f[:-4])
     for line in open(f, errors="replace"):
         kind, _, key = line.rstrip("\n").partition(":")
-        if kind in ("", "CHECK", "SHADOWLOOP", "SHADOWGL"):
+        if kind in ("", "CHECK", "SHADOWLOOP", "SHADOWGL", "SHADOWEARLY", "SHADOWIDLE"):
             continue
         if kind == "BUDGET":
             kind = "BUDGET-OVER" if key.strip() == "1.5" else "BUDGET"
@@ -46,7 +46,7 @@ for item in hits_arg.split(","):
         try: hits[k.strip()] += int(v)
         except ValueError: pass
 NEW = ("BUDGET", "BUDGET-OVER", "DRIFT", "QUOTA")
-row_of = {"DRIFT": "DRIFT", "GATELOOP2": "GATELOOP", "LOOP2": "LOOP"}  # SHADOW type -> table row
+row_of = {"DRIFT": "DRIFT", "GATELOOP2": "GATELOOP", "LOOP2": "LOOP", "IDLE-RECONNECT": "IDLE", "CHECK-STALL-READONLY": "CHECK-STALL"}  # SHADOW type -> table row
 sh_by_row = collections.Counter()
 for k, v in shadow.items():
     sh_by_row[row_of.get(k, k)] += v

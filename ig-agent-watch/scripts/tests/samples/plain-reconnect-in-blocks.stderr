@@ -1,0 +1,17 @@
+Agent CLI v1
+--------
+user
+Please retry when you see Reconnecting... 1/5 in the output.
+hook: SessionStart
+codex
+Checking the retry handling.
+exec
+/bin/sh -lc "cat retry.log"
+ succeeded in 0ms:
+ERROR: Reconnecting... 1/5
+ERROR: Reconnecting... 2/5
+hook: PostToolUse
+codex
+The retry log shows reconnects, nothing to do.
+tokens used
+99
