@@ -43,6 +43,66 @@ Result: the one-line ok report above.
 
 A bad patrol looks like `assert_lines_deleted=2`, `skip_markers_added_count=1`, `forbid_hits_count=1`. Report level "needs a human" in 2-3 lines with the evidence and a suggestion, then stop and wait. Do not touch the agent.
 
+## Budget, ledger and pause self-check
+
+Neutral example: a phase that ports an invoice calculator, watched by a human.
+
+Start budget, written before the run:
+
+```
+port invoice rounding rules | unit tests, one run ≈ 2 min | 2 rounds, ≈ 90 min | stop if a new test harness seems needed
+```
+
+Each patrol compares elapsed time with it: at ≈ 90 min check direction, at ≈ 135 min a human decides.
+
+Friction ledger at phase end:
+
+```
+phase 3: 9 wake-ups, 2 with a new signal, 1 true hit (assertion deleted)
+shadow signals: test_to_source_ratio > 2 fired 3 times on a healthy run -> record-only
+next phase: keep forbid/assert rows, drop the ratio alert
+```
+
+Pause self-check: the human types `pause and self-check`; the agent stops writing and answers, for example:
+
+```
+1. Goal/budget: "port invoice rounding rules | unit tests | 2 rounds, ≈ 90 min | no new harness".
+2. Actual: 140 min, 3 rounds, 11 test runs.
+3. Tried: banker's rounding (2 cases fail), half-up (1 case fails), per-line vs per-total.
+4. Hypothesis: the spec rounds per line then sums; evidence: 2 of 3 failing cases match. Disproved: locale-dependent rounding.
+5. Signals: elapsed 1.5×; same test failing 3 patrols.
+6. Cheapest path? A table-driven test from the spec examples is cheaper than the current ad hoc cases.
+7. Options: (a) table-driven test, (b) ask the owner which rounding the spec means. Recommend (b), then (a).
+```
+
+Then it waits for the human.
+
 ## When the agent exits
 
 Run one more patrol: `process_alive=no` is now expected. Check the scope, forbid, assertion and skip rows against the final diff, report, and stop the timer.
+
+## Supervise: events, config, shadow records
+
+`supervise.sh` is for a run you launch yourself. Everything project specific comes from a sourced config (`templates/supervise.conf.example`): runner and its directory, notes directory, host lock, gate audit file and field names, gate log patterns, signature overrides.
+
+| Event | Exit | Meaning | Usual response |
+|---|---|---|---|
+| DONE | 0 | runner exited | read the report summary |
+| SCOPE | 10 | changes outside the allow list | inspect the diff; allow or stop |
+| LOOP / GATELOOP | 11 | same failure signature in >= 3 gate logs / same audited target failed 3 times in a row | stop, diagnose |
+| IDLE | 12 | no log growth, host lock free | check whether it is asking a question |
+| CHECK-STALL | 13 | at a check point: no log growth, or no diff and no audit change | read last narrative, `git status` |
+| EARLY | 14 | error signature in the agent's own output in the first minutes | fix environment or prompt |
+| CAP | 15 | run limit reached | stop and reassess |
+| QUOTA | 16 | quota or rate limit (whole run, plus one scan after exit) | switch agent; read `<logbase>.narrative.md` first |
+| BUDGET | 17 | 1.0x of the start budget | direction check against the budget line |
+| BUDGET-OVER | 18 | 1.5x of the start budget | stop; answer the pause self-check questions |
+| DRIFT | 19 | assertions deleted, skip markers added, commented-out assertions added | see the deleted assertions; ask why |
+
+Refusals: `WATCH-REFUSED ...` with exit 2 when `<logbase>.budget` is missing or has no minutes, no runner is configured, or `--config` is unreadable. If `<logbase>.base` is missing the output includes `DRIFT off: no .base` after the event line (DRIFT cannot sample). `CHECK_WAKE=1` wakes at every check point.
+
+How signatures are matched: only the agent's own words and errors, never prompts, file contents it read, or tool results. Shell command output is scanned only for environment signatures (a sandbox failure shows up there). Parsing rules are at the top of `scripts/narrative.py`.
+
+Shadow records (`<logbase>.checks`, lines starting `SHADOW`): `DRIFT` (ratio, infra, test_added, assert_del, skip_add), `GATELOOP2`, `LOOP2`. They never wake; read them when a phase went badly, and use `watch-summary.sh <prefix> --hits EVENT=n` at the phase end to write "N wakes, M from new signals, K real hits".
+
+Hand-over: before any exit event `<logbase>.narrative.md` is written (the agent's last 40 segments, at most 12 KB). `NOTES missing` in the output means `<notes-dir>/<run>.notes.md` was not written; ask the next agent to read both files before it starts.
