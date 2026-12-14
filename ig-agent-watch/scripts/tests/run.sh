@@ -100,7 +100,7 @@ ww fp-plain FAKE_STDERR="$SAMPLES/plain-falsepos.stderr" FAKE_SLEEP=5
 check "false positive plain-falsepos.stderr (keywords in exec/user blocks): reaches DONE" "$([ "$RC" = 0 ] && has "$(first)" 'WATCH DONE'; echo $?)" "rc=$RC out=$OUT"
 ww fp-plain2 FAKE_STDERR="$SAMPLES/plain-exec-error-line.stderr" FAKE_SLEEP=5
 check "false positive: whole ERROR: lines inside exec output do not match" "$([ "$RC" = 0 ] && has "$(first)" 'WATCH DONE'; echo $?)" "rc=$RC out=$OUT"
-ww eperm FAKE_LOG="$SAMPLES/streamA-real-eperm.jsonl" FAKE_SLEEP=8
+ww eperm FAKE_LOG="$SAMPLES/streamA-real-eperm.jsonl" FAKE_SLEEP=8 EARLY_WAKE=1
 check "real sample: Operation not permitted in shell output -> EARLY exit 14" "$([ "$RC" = 14 ] && has "$(first)" 'WATCH EARLY'; echo $?)" "rc=$RC out=$OUT"
 ww rq FAKE_LOG="$SAMPLES/streamA-real-quota.jsonl" FAKE_SLEEP=8
 check "real quota (is_error result) -> QUOTA exit 16" "$([ "$RC" = 16 ] && has "$(first)" 'WATCH QUOTA'; echo $?)" "rc=$RC out=$OUT"
@@ -186,6 +186,76 @@ PY
 python3 -I "$SCRIPTS/narrative.py" "$TMP/big"
 segs=$(grep -c '^### ' "$TMP/big.narrative.md")
 check "narrative keeps <= 40 segments and <= 12 KB (200 in)" "$([ "$segs" -le 40 ] && [ "$segs" -ge 1 ] && [ "$(wc -c < "$TMP/big.narrative.md")" -le 12288 ] && grep -q 'segment 199' "$TMP/big.narrative.md"; echo $?)" "segs=$segs"
+
+# ===== alert noise: read-only role, reconnect window, cumulative budget, EARLY record-only =====
+# 1. read-only runs are exempt from CHECK-STALL (positive: wakes for other roles / no role; negative: silent for review)
+ww rostall CHECK_AT=2 FAKE_SLEEP=6 SUPERVISE_ROLE=review
+nro=$(grep -c 'SHADOW CHECK-STALL-READONLY' "$LB.checks" 2>/dev/null)
+check "read-only role (review): stalled check point only writes SHADOW CHECK-STALL-READONLY, reaches DONE" "$([ "$RC" = 0 ] && has "$(first)" 'WATCH DONE' && [ "$nro" -ge 1 ] && ! grep -q ' STALL CHECK' "$LB.checks"; echo $?)" "rc=$RC shadow=$nro out=$OUT checks=$(cat "$LB.checks" 2>/dev/null)"
+ww rwstall CHECK_AT=2 FAKE_SLEEP=10 SUPERVISE_ROLE=impl
+check "other role (impl): the same stall still wakes CHECK-STALL, exit 13" "$([ "$RC" = 13 ] && has "$(first)" 'WATCH CHECK-STALL'; echo $?)" "rc=$RC out=$OUT"
+WT=$(mkwt rofl); LB=$TMP/rofl/log; mkdir -p "$TMP/rofl"; echo "30 x" > "$LB.budget"
+OUT=$(env CHECK_AT=2 FAKE_SLEEP=5 bash "$SCRIPTS/supervise.sh" --config "$CONF" --role review run "$WT" "$ALLOW" "$LB" /dev/null 2>&1); RC=$?
+r1=$RC; role=$(cat "$LB.role" 2>/dev/null)
+OUT=$(env CHECK_AT=999 bash "$SCRIPTS/supervise.sh" --config "$CONF" attach "$WT" "$ALLOW" "$LB" 2>&1); RC=$?
+check "--role flag: stored in .role and the run reaches DONE" "$([ "$r1" = 0 ] && [ "$role" = review ]; echo $?)" "r1=$r1 role=$role rc=$RC"
+for rr in review impl; do
+  WT=$(mkwt att-$rr); LB=$TMP/att-$rr/log; mkdir -p "$TMP/att-$rr"; echo "30 x" > "$LB.budget"
+  OUT=$(env IDLE_LIMIT=2 FAKE_SLEEP=14 bash "$SCRIPTS/supervise.sh" --config "$CONF" --role $rr run "$WT" "$ALLOW" "$LB" /dev/null 2>&1); r1=$?
+  OUT=$(env CHECK_AT=1 bash "$SCRIPTS/supervise.sh" --config "$CONF" attach "$WT" "$ALLOW" "$LB" 2>&1); RC=$?
+  if [ $rr = review ]; then check "attach inherits the stored role: a stalled check point stays silent (reaches DONE)" "$([ "$r1" = 12 ] && [ "$RC" = 0 ] && grep -q 'SHADOW CHECK-STALL-READONLY' "$LB.checks"; echo $?)" "r1=$r1 rc=$RC out=$OUT"
+  else check "attach with a non-read-only stored role: the same stall wakes CHECK-STALL (exit 13)" "$([ "$r1" = 12 ] && [ "$RC" = 13 ]; echo $?)" "r1=$r1 rc=$RC out=$OUT"; fi
+done
+# 2. Codex reconnect window: silence right after `Reconnecting... n/m` is not an IDLE wake; silence past the window is
+ww rc-hang IDLE_LIMIT=2 RECONNECT_WINDOW=5 FAKE_STDERR="$SAMPLES/plain-reconnect.stderr" FAKE_SLEEP=25
+nrc=$(grep -c 'SHADOW IDLE-RECONNECT' "$LB.checks" 2>/dev/null)
+check "reconnect then silence past the window: IDLE still wakes (exit 12), after a SHADOW IDLE-RECONNECT" "$([ "$RC" = 12 ] && has "$(first)" 'WATCH IDLE' && [ "$nrc" -ge 1 ]; echo $?)" "rc=$RC shadow=$nrc out=$OUT"
+ww rc-heal IDLE_LIMIT=2 RECONNECT_WINDOW=8 FAKE_STDERR="$SAMPLES/plain-reconnect.stderr" FAKE_LATE_STDERR="$SAMPLES/plain-reconnect-recovery.stderr" FAKE_LATE_AFTER=4 FAKE_SLEEP=1
+nrc=$(grep -c 'SHADOW IDLE-RECONNECT' "$LB.checks" 2>/dev/null)
+check "reconnect, silence inside the window, then recovery: no IDLE wake, DONE; SHADOW recorded" "$([ "$RC" = 0 ] && has "$(first)" 'WATCH DONE' && [ "$nrc" -ge 1 ]; echo $?)" "rc=$RC shadow=$nrc out=$OUT"
+ww rc-none IDLE_LIMIT=2 RECONNECT_WINDOW=60 FAKE_SLEEP=10
+check "no reconnect line: IDLE wakes at IDLE_LIMIT regardless of RECONNECT_WINDOW (exit 12)" "$([ "$RC" = 12 ] && has "$(first)" 'WATCH IDLE'; echo $?)" "rc=$RC out=$OUT"
+n=$(python3 -I "$SCRIPTS/narrative.py" --scan "$TMP/rc-hang/log" reconnect | wc -l | tr -d ' ')
+check "narrative --scan reconnect counts every Reconnecting line (2 in the sample)" "$([ "$n" = 2 ]; echo $?)" "n=$n"
+mkdir -p "$TMP/rcblk"; cp "$SAMPLES/plain-reconnect-in-blocks.stderr" "$TMP/rcblk/log.watchdog.log.stderr"
+n=$(python3 -I "$SCRIPTS/narrative.py" --scan "$TMP/rcblk/log" reconnect | wc -l | tr -d ' ')
+check "reconnect lines inside exec/user blocks are not counted (fixture has 3 such lines)" "$([ "$n" = 0 ]; echo $?)" "n=$n"
+# 3. cumulative budget over a chain of runs
+mkpred() { # name start_age_s [prior...]: a finished predecessor that ran <age> seconds
+  local b=$TMP/$1/log; mkdir -p "$TMP/$1"; echo $(( $(date +%s) - $2 )) > "$b.start"; echo 999999 > "$b.pid"; : > "$b.result.txt"
+  shift 2; : > "$b.prior"; for q in "$@"; do echo "$q" >> "$b.prior"; done
+}
+wprior() { # name sleep [prior...]
+  local name=$1 sl=$2; shift 2; local pa=""; for q in "$@"; do pa="$pa --prior $q"; done
+  WT=$(mkwt "$name"); LB=$TMP/$name/log; mkdir -p "$TMP/$name"; echo "6 six-second budget" > "$LB.budget"
+  OUT=$(env FAKE_SLEEP=$sl bash "$SCRIPTS/supervise.sh" --config "$CONF" $pa run "$WT" "$ALLOW" "$LB" /dev/null 2>&1); RC=$?
+}
+mkpred prior1 5; sleep 1; touch "$TMP/prior1/log.result.txt"
+wprior cum1 4 "$TMP/prior1/log"
+check "predecessor 5-6 s + this run vs 6 s budget: BUDGET 1.0x wakes early (exit 17) on cumulative time" "$([ "$RC" = 17 ] && has "$(first)" 'WATCH BUDGET 1.0x' && has "$OUT" 'cumulative=' && has "$OUT" 'prior '; echo $?)" "rc=$RC out=$OUT"
+wprior cum0 4
+check "same run without --prior: no budget wake, DONE (negative)" "$([ "$RC" = 0 ] && has "$(first)" 'WATCH DONE'; echo $?)" "rc=$RC out=$OUT"
+mkpred prior2 5; mkpred prior3 2 "$TMP/prior2/log"; mkpred prior4 2
+wprior cum2 2 "$TMP/prior3/log"
+check "chain: predecessor's own predecessor is followed (2+5 s vs 6 s budget) -> BUDGET 1.0x" "$([ "$RC" = 17 ] && has "$OUT" 'prior 7s'; echo $?)" "rc=$RC out=$OUT"
+wprior cum2b 2 "$TMP/prior4/log"
+check "chain negative: same direct predecessor (2 s) without a chain behind it -> no wake, DONE" "$([ "$RC" = 0 ] && has "$(first)" 'WATCH DONE'; echo $?)" "rc=$RC out=$OUT"
+mkpred cyc 2 "$TMP/cyc/log"
+wprior cum3 2 "$TMP/cyc/log"
+check "a predecessor cycle is counted once (2 s, not 2 s x depth): run reaches DONE" "$([ "$RC" = 0 ] && has "$(first)" 'WATCH DONE'; echo $?)" "rc=$RC out=$OUT"
+check ".prior is stored in the run's state for attach" "$([ -s "$TMP/cum2/log.prior" ]; echo $?)" "$(cat "$TMP/cum2/log.prior" 2>/dev/null)"
+# 4. EARLY is record-only by default; EARLY_WAKE=1 restores the wake (positive case is the real-eperm check above)
+ww earlyq FAKE_LOG="$SAMPLES/streamA-real-eperm.jsonl" FAKE_SLEEP=8
+nea=$(grep -c 'SHADOW EARLY' "$LB.checks" 2>/dev/null)
+check "EARLY signature without EARLY_WAKE: SHADOW EARLY only, no wake, reaches DONE" "$([ "$RC" = 0 ] && has "$(first)" 'WATCH DONE' && [ "$nea" = 1 ]; echo $?)" "rc=$RC shadow=$nea out=$OUT"
+check "EARLY record-only does not appear as an EARLY wake in .ack (summary stays clean)" "$(! grep -q '^EARLY:' "$LB.ack"; echo $?)" "$(cat "$LB.ack")"
+ww quotaq FAKE_LOG="$SAMPLES/streamA-real-quota.jsonl" FAKE_SLEEP=8
+check "QUOTA is unaffected by EARLY_WAKE=0 (still exit 16)" "$([ "$RC" = 16 ]; echo $?)" "rc=$RC out=$OUT"
+# 5. watch-summary maps the new shadow lines onto their event rows and does not count record-only EARLY as a wake
+mkdir -p "$TMP/sum"; SC=$TMP/sum/ph2; printf 'SHADOWEARLY:1\nSHADOWIDLE:2\n' > "$SC-r1.ack"
+printf '10:00:00 SHADOW EARLY x\n10:00:01 SHADOW IDLE-RECONNECT 5s\n10:00:02 SHADOW CHECK-STALL-READONLY CHECK 600s\n' > "$SC-r1.checks"
+sm=$(bash "$SCRIPTS/watch-summary.sh" "$SC-r" 2>&1)
+check "watch-summary: record-only EARLY / IDLE-RECONNECT / read-only stall are 0-wake, 1-SHADOW rows of EARLY / IDLE / CHECK-STALL" "$(has "$sm" ' 0 wakes' && grep -qE '^EARLY +0 +1 ' <<<"$sm" && grep -qE '^IDLE +0 +1 ' <<<"$sm" && grep -qE '^CHECK-STALL +0 +1 ' <<<"$sm" && ! grep -qE '^(IDLE-RECONNECT|CHECK-STALL-READONLY)' <<<"$sm"; echo $?)" "$sm"
 
 # ===== watch-summary.sh =====
 SB=$TMP/sum/ph1; mkdir -p "$TMP/sum"
