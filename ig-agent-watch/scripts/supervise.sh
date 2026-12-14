@@ -3,8 +3,14 @@
 # The caller (a human or a dispatcher session) is woken only when this script exits; one exit = one event.
 # Read-only toward the agent: it never kills, signals or messages it.
 #
-#   supervise.sh [--config FILE] run    <worktree> <allow-regex-file> <logbase> <prompt> [runner args...]
-#   supervise.sh [--config FILE] attach <worktree> <allow-regex-file> <logbase>
+#   supervise.sh [--config FILE] [--role NAME] [--prior LOGBASE]... run    <worktree> <allow-regex-file> <logbase> <prompt> [runner args...]
+#   supervise.sh [--config FILE] [--role NAME] [--prior LOGBASE]... attach <worktree> <allow-regex-file> <logbase>
+#
+#   --role NAME     what this run is (e.g. review). Roles listed in READONLY_ROLES (default "review readonly") are exempt
+#                   from CHECK-STALL wakes: a stalled check point is only written to <logbase>.checks as
+#                   `SHADOW CHECK-STALL-READONLY`. Stored in <logbase>.role, so `attach` inherits it (env: SUPERVISE_ROLE).
+#   --prior LOGBASE the run this one continues (repeatable). BUDGET / BUDGET-OVER then judge the cumulative active time
+#                   of this run plus its predecessors (and theirs) against THIS run's .budget. Stored in <logbase>.prior.
 #
 # `run` starts the runner (`<runner> <worktree> <prompt> <logbase> [args...]`, which must write
 # <logbase>.watchdog.log and optionally <logbase>.watchdog.log.stderr) and watches it. It refuses to start
@@ -20,10 +26,14 @@
 #   LOOP        11   a failing gate log signature repeated >= LOOP_N (3) times (needs GATE_GLOB, see the example config)
 #   GATELOOP    11   gate audit: the same target failed >= GATELOOP_N (3) times in a row with no pass between
 #                    (exactly 2 in a row is only written to <logbase>.checks as `SHADOW GATELOOP2`)
-#   IDLE        12   no log growth for IDLE_LIMIT seconds and the host lock (HOST_LOCK) is not held
+#   IDLE        12   no log growth for IDLE_LIMIT seconds and the host lock (HOST_LOCK) is not held. Not during the
+#                    RECONNECT_WINDOW (default 360 s) after the agent printed a reconnect line (RECONNECT_RE, default
+#                    Codex `Reconnecting... n/m`): that is only written as `SHADOW IDLE-RECONNECT`; if the log is still
+#                    silent when the window ends, IDLE wakes as usual.
 #   CHECK-STALL 13   at a CHECK_AT point: log did not grow, or neither the change fingerprint nor the audit count moved
 #                    (healthy check points are only recorded in <logbase>.checks; CHECK_WAKE=1 wakes at every point)
-#   EARLY       14   within EARLY_WINDOW seconds the agent's OWN output shows an environment/auth/network error signature
+#   EARLY       14   within EARLY_WINDOW seconds the agent's OWN output shows an environment/auth/network error signature.
+#                    Record-only by default (`SHADOW EARLY` in <logbase>.checks); EARLY_WAKE=1 restores the wake.
 #   CAP         15   elapsed >= CAP_AT: stop the agent and reassess
 #   QUOTA       16   quota / rate-limit signature, checked for the whole run and once more after the runner exits
 #   BUDGET      17   elapsed reached 1.0x the start budget: direction checkpoint
@@ -39,9 +49,21 @@
 # Everything project specific (runner dir, lock path, audit file, gate log patterns, signatures) comes from there.
 set -u
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
-CONF=""
-if [ "${1:-}" = "--config" ]; then CONF=${2:-}; shift 2; fi
-[ $# -ge 4 ] || { echo "usage: supervise.sh [--config FILE] run|attach <worktree> <allow-regex-file> <logbase> [<prompt> [runner args...]]"; exit 2; }
+CONF=""; ROLE_ARG=""; PRIOR_ARGS=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config|--role|--prior)
+      [ $# -ge 2 ] || { echo "WATCH-REFUSED $1 needs a value"; exit 2; }
+      case "$1" in
+        --config) CONF=$2 ;;
+        --role) ROLE_ARG=$2 ;;
+        --prior) PRIOR_ARGS="$PRIOR_ARGS$2"$'\n' ;;
+      esac
+      shift 2 ;;
+    *) break ;;
+  esac
+done
+[ $# -ge 4 ] || { echo "usage: supervise.sh [--config FILE] [--role NAME] [--prior LOGBASE]... run|attach <worktree> <allow-regex-file> <logbase> [<prompt> [runner args...]]"; exit 2; }
 MODE=$1; WT=$2; ALLOW=$3; LOG=$4; shift 4
 # shellcheck disable=SC1090
 if [ -n "$CONF" ]; then [ -r "$CONF" ] || { echo "WATCH-REFUSED config not readable: $CONF"; exit 2; }; . "$CONF"; fi
@@ -49,12 +71,14 @@ if [ -n "$CONF" ]; then [ -r "$CONF" ] || { echo "WATCH-REFUSED config not reada
 : "${RUNNER_DIR:=}"; : "${SUPERVISE_RUNNER:=}"; : "${HOST_LOCK:=}"; : "${NOTES_DIR:=$(dirname "$LOG")}"
 : "${IDLE_LIMIT:=300}"; : "${POLL:=30}"; : "${CHECK_AT:=600 1200 1800 2400 3000}"; : "${CAP_AT:=3600}"; : "${BUDGET_UNIT:=60}"
 : "${EARLY_WINDOW:=600}"; : "${LOOP_N:=3}"; : "${GATELOOP_N:=3}"
+: "${EARLY_WAKE:=0}"; : "${READONLY_ROLES:=review readonly}"; : "${RECONNECT_WINDOW:=360}"
+: "${RECONNECT_RE:=Reconnecting\.\.\. ?[0-9]+/[0-9]+}"
 : "${GATE_LOG_DIR:=$(dirname "$LOG")}"; : "${GATE_GLOB:=}"; : "${OK_RE:=}"; : "${ERR_RE:=}"; : "${SIG_SED:=s/[0-9]+(\.[0-9]+)? ?(seconds|s)([^a-zA-Z]|$)/\3/g}"
 : "${AUDIT:=}"; : "${AUDIT_TS_FIELD:=ts}"; : "${AUDIT_CWD_FIELD:=cwd}"; : "${AUDIT_OP_FIELD:=op}"
 : "${AUDIT_TARGET_FIELDS:=only action scope}"; : "${AUDIT_EXIT_FIELD:=exit}"
 : "${NARRATIVE:=$SELF_DIR/narrative.py}"; : "${WATCH_SH:=$SELF_DIR/watch.sh}"
 # signatures are read by narrative.py from the environment: QUOTA_RE AUTH_RE ENV_RE STRIP_RE IGNORE_RE
-export QUOTA_RE AUTH_RE ENV_RE STRIP_RE IGNORE_RE
+export QUOTA_RE AUTH_RE ENV_RE STRIP_RE IGNORE_RE RECONNECT_RE
 [ -z "${QUOTA_RE:-}" ] && unset QUOTA_RE; [ -z "${AUTH_RE:-}" ] && unset AUTH_RE; [ -z "${ENV_RE:-}" ] && unset ENV_RE
 [ -z "${STRIP_RE:-}" ] && unset STRIP_RE; [ -z "${IGNORE_RE:-}" ] && unset IGNORE_RE
 
@@ -74,12 +98,33 @@ if [ "$MODE" = run ]; then
   date +%s > "$LOG.start"
   git -C "$WT" rev-parse HEAD > "$LOG.base" 2>/dev/null
   : > "$LOG.ack"
+  : > "$LOG.prior"; rm -f "$LOG.role"
   nohup "$RUNNER_CMD" "$WT" "$PROMPT" "$LOG" "$@" > "$LOG.result.txt" 2>&1 &
   echo $! > "$LOG.pid"
 elif [ "$MODE" != attach ]; then
   echo "usage: supervise.sh [--config FILE] run|attach ..."; exit 2
 fi
 PID=$(cat "$LOG.pid"); START=$(cat "$LOG.start")
+# role and predecessors are stored beside the other state so `attach` inherits them
+ROLE=${ROLE_ARG:-${SUPERVISE_ROLE:-}}
+if [ -n "$ROLE" ]; then echo "$ROLE" > "$LOG.role"; else ROLE=$(head -1 "$LOG.role" 2>/dev/null); fi
+while IFS= read -r p; do
+  [ -n "$p" ] && ! grep -qxF -- "$p" "$LOG.prior" 2>/dev/null && echo "$p" >> "$LOG.prior"
+done <<< "$PRIOR_ARGS"
+# active seconds a finished (or still running) run spent, plus its own predecessors; depth-limited against cycles
+mt() { stat -f%m "$1" 2>/dev/null || stat -c%Y "$1" 2>/dev/null || echo 0; }
+run_secs() { # logbase depth
+  local b=$1 d=$2 s e m f t=0 p pp
+  [ "$d" -gt 8 ] && { echo 0; return; }
+  s=$(cat "$b.start" 2>/dev/null); [ -n "$s" ] || { echo 0; return; }
+  pp=$(cat "$b.pid" 2>/dev/null)
+  if [ -n "$pp" ] && kill -0 "$pp" 2>/dev/null; then e=$(date +%s)
+  else e=$s; for f in "$b.result.txt" "$b.watchdog.log" "$b.watchdog.log.stderr"; do [ -e "$f" ] && { m=$(mt "$f"); [ "$m" -gt "$e" ] && e=$m; }; done; fi
+  while IFS= read -r p; do [ -n "$p" ] && t=$(( t + $(run_secs "$p" $(( d + 1 )) ) )); done < "$b.prior" 2>/dev/null
+  echo $(( e - s + t ))
+}
+PRIOR_S=0
+while IFS= read -r p; do [ -n "$p" ] && PRIOR_S=$(( PRIOR_S + $(run_secs "$p" 1) )); done < "$LOG.prior" 2>/dev/null
 [ -f "$LOG.ack" ] || : > "$LOG.ack"
 BUDGET_S=0; bm=$(budget_min); [ -n "$bm" ] && BUDGET_S=$(( bm * BUDGET_UNIT ))
 BASE=$(cat "$LOG.base" 2>/dev/null)
@@ -135,6 +180,8 @@ drift_facts() {
     | grep -E '^(assert_lines_deleted|skip_markers_added_count|commented_out_assertions_added_count|test_to_source_ratio|new_test_infra_count|test_added_lines)='
 }
 ck_sz=$(sz); ck_fp=$(fp); ck_au=$(audits count)
+# a fresh run starts with no reconnects; on attach the lines already in the log are history, not a new retry
+rc_at=0; if [ "$MODE" = run ]; then rc_n=0; else rc_n=$(scan reconnect | wc -l | tr -d " "); fi
 last=$(sz); idle=0; scan_sz=""
 while kill -0 "$PID" 2>/dev/null; do
   sleep "$POLL"
@@ -153,8 +200,18 @@ while kill -0 "$PID" 2>/dev/null; do
     if [ -n "$qhit" ] && alert QUOTA "$(echo "$qhit" | head -1 | cksum)"; then echo "WATCH QUOTA pid=$PID elapsed=${el}s"; echo "$qhit" | cut -c1-200; fin 16; fi
     if [ "$EARLY_WINDOW" -gt 0 ] && [ "$el" -le "$EARLY_WINDOW" ]; then
       hit=$( { scan env; scan auth; } | head -5 | cut -c1-200)
-      if [ -n "$hit" ] && alert EARLY "$(echo "$hit" | head -1 | cksum)"; then echo "WATCH EARLY pid=$PID elapsed=${el}s"; echo "$hit"; fin 14; fi
+      if [ -n "$hit" ]; then
+        if [ "$EARLY_WAKE" = 1 ]; then
+          alert EARLY "$(echo "$hit" | head -1 | cksum)" && { echo "WATCH EARLY pid=$PID elapsed=${el}s"; echo "$hit"; fin 14; }
+        else
+          alert SHADOWEARLY "$(echo "$hit" | head -1 | cksum)" && shadow "EARLY $(echo "$hit" | head -1 | cut -c1-200)"
+        fi
+      fi
     fi
+    # reconnect lines: a rising count restarts the window in which silence is expected (the agent is backing off)
+    n=$(scan reconnect | wc -l | tr -d " ")
+    if [ "$n" -gt "$rc_n" ]; then rc_at=$(date +%s); fi
+    rc_n=$n
   fi
   # LOOP: failing gate logs written since the run started, grouped by their first error line (needs GATE_GLOB)
   if [ -n "$GATE_GLOB" ] && [ -n "$ERR_RE" ]; then
@@ -176,8 +233,9 @@ while kill -0 "$PID" 2>/dev/null; do
   if [ -n "$g2" ] && alert SHADOWGL "$(echo "$g2" | sed -E 's/ x[0-9]+$//' | cksum)"; then shadow "GATELOOP2 $g2"; fi
   # BUDGET: reaching the budget is a direction checkpoint
   if [ "$BUDGET_S" -gt 0 ]; then
-    if [ "$el" -ge $(( BUDGET_S * 3 / 2 )) ] && alert BUDGET 1.5; then alert BUDGET 1.0 >/dev/null; echo "WATCH BUDGET-OVER 1.5x pid=$PID elapsed=${el}s budget=$(( BUDGET_S / BUDGET_UNIT ))min"; head -1 "$LOG.budget" | cut -c1-200; fin 18; fi
-    if [ "$el" -ge "$BUDGET_S" ] && alert BUDGET 1.0; then echo "WATCH BUDGET 1.0x pid=$PID elapsed=${el}s budget=$(( BUDGET_S / BUDGET_UNIT ))min"; head -1 "$LOG.budget" | cut -c1-200; fin 17; fi
+    tot=$(( el + PRIOR_S )); cum=""; [ "$PRIOR_S" -gt 0 ] && cum=" cumulative=${tot}s (prior ${PRIOR_S}s)"
+    if [ "$tot" -ge $(( BUDGET_S * 3 / 2 )) ] && alert BUDGET 1.5; then alert BUDGET 1.0 >/dev/null; echo "WATCH BUDGET-OVER 1.5x pid=$PID elapsed=${el}s$cum budget=$(( BUDGET_S / BUDGET_UNIT ))min"; head -1 "$LOG.budget" | cut -c1-200; fin 18; fi
+    if [ "$tot" -ge "$BUDGET_S" ] && alert BUDGET 1.0; then echo "WATCH BUDGET 1.0x pid=$PID elapsed=${el}s$cum budget=$(( BUDGET_S / BUDGET_UNIT ))min"; head -1 "$LOG.budget" | cut -c1-200; fin 17; fi
   fi
   # CAP / CHECK
   if [ "$el" -ge "$CAP_AT" ] && alert CAP "$CAP_AT"; then echo "WATCH CAP ${CAP_AT}s pid=$PID elapsed=${el}s"; fin 15; fi
@@ -199,9 +257,10 @@ while kill -0 "$PID" 2>/dev/null; do
       fi
       if [ "${CHECK_WAKE:-0}" = 1 ]; then echo "WATCH CHECK ${t}s pid=$PID elapsed=${el}s"; echo "$line"; fin 13; fi
       if [ "$g_log" = yes ] && { [ "$g_fp" = yes ] || [ "$g_au" -gt 0 ]; }; then verdict=OK; else verdict=STALL; fi
-      echo "$(date +%H:%M:%S) $verdict $line" >> "$LOG.checks"
+      readonly_run=""; case " $READONLY_ROLES " in *" $ROLE "*) [ -n "$ROLE" ] && readonly_run=1 ;; esac
+      if [ "$verdict" = STALL ] && [ -n "$readonly_run" ]; then shadow "CHECK-STALL-READONLY $line role=$ROLE"; else echo "$(date +%H:%M:%S) $verdict $line" >> "$LOG.checks"; fi
       if [ -n "$drift_wake" ]; then echo "WATCH DRIFT ${t}s pid=$PID elapsed=${el}s"; echo "$drift_wake"; echo "$line"; fin 19; fi
-      if [ "$verdict" = STALL ]; then echo "WATCH CHECK-STALL ${t}s pid=$PID elapsed=${el}s"; echo "$line"; fin 13; fi
+      if [ "$verdict" = STALL ] && [ -z "$readonly_run" ]; then echo "WATCH CHECK-STALL ${t}s pid=$PID elapsed=${el}s"; echo "$line"; fin 13; fi
     fi
   done
   # IDLE
@@ -209,6 +268,8 @@ while kill -0 "$PID" 2>/dev/null; do
   if [ "$now" = "$last" ]; then idle=$((idle+POLL)); else idle=0; last=$now; fi
   if [ $idle -ge "$IDLE_LIMIT" ]; then
     if [ -n "$HOST_LOCK" ] && [ -d "$HOST_LOCK" ]; then idle=0
+    elif [ "$rc_at" -gt 0 ] && [ $(( $(date +%s) - rc_at )) -lt "$RECONNECT_WINDOW" ]; then
+      alert SHADOWIDLE "$now" && shadow "IDLE-RECONNECT ${idle}s silent, reconnect line $(( $(date +%s) - rc_at ))s ago (window ${RECONNECT_WINDOW}s)"
     elif alert IDLE "$now"; then echo "WATCH IDLE ${IDLE_LIMIT}s pid=$PID bytes=$now"; fin 12; fi
   fi
 done

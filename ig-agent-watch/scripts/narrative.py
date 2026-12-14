@@ -7,6 +7,7 @@ Usage:
       kind = quota   quota / rate limit (QUOTA_RE)      scans err/plain lines only; used for the whole run
              auth    auth / network (AUTH_RE)           scans err/plain lines only; used in the EARLY window
              env     environment / permission (ENV_RE)  scans err/plain lines plus shell command output
+             reconnect  retry lines (RECONNECT_RE)       scans err/plain lines only; prints every hit (no cap of 5)
       Override a pattern with the environment variable QUOTA_RE / AUTH_RE / ENV_RE. STRIP_RE is removed from each
       line before matching (harmless boilerplate); lines matching IGNORE_RE are skipped.
 
@@ -159,6 +160,8 @@ SCAN = {
         r"Operation not permitted|\bEPERM\b|ECONNREFUSED",
         {"err", "plain", "shell"},
     ),
+    # the agent is retrying its connection (Codex prints `ERROR: Reconnecting... 2/5`); used to excuse silence, counted not capped
+    "reconnect": (r"Reconnecting\.\.\. ?[0-9]+/[0-9]+", {"err", "plain"}),
 }
 DEFAULT_STRIP = r"(?!x)x"  # matches nothing; set STRIP_RE for boilerplate that contains signature words
 DEFAULT_IGNORE = r"echo |print\("
@@ -177,7 +180,7 @@ def scan(logbase, kind):
             line = strip.sub("", line)
             if rx.search(line) and not ignore.search(line):
                 hits.append(line.strip()[:200])
-                if len(hits) >= 5:
+                if len(hits) >= (100000 if kind == "reconnect" else 5):
                     return hits
     return hits
 
