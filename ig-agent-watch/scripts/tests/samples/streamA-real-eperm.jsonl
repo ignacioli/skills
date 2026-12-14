@@ -1,0 +1,5 @@
+{"type": "system", "subtype": "init", "cwd": "/wt", "session_id": "s1", "model": "model-a"}
+{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "The prompt quotes: usage limit, Too Many Requests, daemon unreachable, Operation not permitted. Just documentation."}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "First I read the spec and the previous author's change."}]}, "session_id": "s1", "timestamp_ms": 1}
+{"type": "tool_call", "subtype": "completed", "call_id": "c2", "tool_call": {"shellToolCall": {"args": {"command": "touch /x"}, "result": {"success": {"stdout": "", "stderr": "touch: /x: Operation not permitted", "exitCode": 1}}}}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done reading: I keep the previous fallback layout and do not start over."}]}, "session_id": "s1", "timestamp_ms": 2}

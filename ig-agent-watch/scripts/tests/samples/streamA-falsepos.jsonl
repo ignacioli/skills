@@ -1,0 +1,6 @@
+{"type": "system", "subtype": "init", "cwd": "/wt", "session_id": "s1", "model": "model-a"}
+{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "The prompt quotes: usage limit, Too Many Requests, daemon unreachable, Operation not permitted. Just documentation."}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "First I read the spec and the previous author's change."}]}, "session_id": "s1", "timestamp_ms": 1}
+{"type": "thinking", "subtype": "delta", "text": "usage limit", "session_id": "s1"}
+{"type": "tool_call", "subtype": "completed", "call_id": "c1", "tool_call": {"readToolCall": {"args": {"path": "/doc.md"}, "result": {"success": {"content": "Exit codes: daemon unreachable 69. Example: You've hit your usage limit. rate limit. Operation not permitted."}}}}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done reading: I keep the previous fallback layout and do not start over."}]}, "session_id": "s1", "timestamp_ms": 2}

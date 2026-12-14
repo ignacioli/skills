@@ -1,0 +1,22 @@
+Agent CLI v1
+--------
+user
+The prompt mentions usage limit and Too Many Requests as plain documentation.
+hook: SessionStart
+hook: SessionStart Completed
+codex
+I will look at the gate tool usage first, then start editing.
+hook: PreToolUse
+exec
+/bin/sh -lc 'gate --help'
+ succeeded in 0ms:
+Exit codes: same as the target command; refused 2; daemon unreachable 69; internal 70
+Docs example.
+hook: PostToolUse
+codex
+Usage is clear, continuing with the edit.
+hook: PostToolUse Failed
+ERROR: You've hit your usage limit. Try again at 1:02 AM.
+ERROR: You've hit your usage limit. Try again at 1:02 AM.
+tokens used
+1234
