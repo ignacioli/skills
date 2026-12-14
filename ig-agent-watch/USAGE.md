@@ -99,6 +99,8 @@ Run one more patrol: `process_alive=no` is now expected. Check the scope, forbid
 | BUDGET-OVER | 18 | 1.5x of the start budget | stop; answer the pause self-check questions |
 | DRIFT | 19 | assertions deleted, skip markers added, commented-out assertions added | see the deleted assertions; ask why |
 
+Refusals: `WATCH-REFUSED ...` with exit 2 when `<logbase>.budget` is missing or has no minutes, no runner is configured, or `--config` is unreadable. If `<logbase>.base` is missing the output ends with `DRIFT off: no .base` (DRIFT cannot sample). `CHECK_WAKE=1` wakes at every check point.
+
 How signatures are matched: only the agent's own words and errors, never prompts, file contents it read, or tool results. Shell command output is scanned only for environment signatures (a sandbox failure shows up there). Parsing rules are at the top of `scripts/narrative.py`.
 
 Shadow records (`<logbase>.checks`, lines starting `SHADOW`): `DRIFT` (ratio, infra, test_added, assert_del, skip_add), `GATELOOP2`, `LOOP2`. They never wake; read them when a phase went badly, and use `watch-summary.sh <prefix> --hits EVENT=n` at the phase end to write "N wakes, M from new signals, K real hits".

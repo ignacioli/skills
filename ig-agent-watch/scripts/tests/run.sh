@@ -139,7 +139,7 @@ BUDGET_LINE="2 x" ww nobase FAKE_SLEEP=8; rm -f "$LB.base"
 wa
 check ".base missing: output has 'DRIFT off: no .base' and .checks records it" "$(has "$OUT" 'DRIFT off: no .base' && grep -q 'DRIFT off: no .base' "$LB.checks"; echo $?)" "rc=$RC out=$OUT"
 BUDGET_LINE="2 x" ww hasbase FAKE_SLEEP=5
-check ".base present: no such warning" "$(! has "$OUT" 'DRIFT off'; echo $?)" "$OUT"
+check ".base present: no such warning (and the run did finish)" "$([ -n "$OUT" ] && has "$OUT" 'WATCH' && ! has "$OUT" 'DRIFT off'; echo $?)" "$OUT"
 
 # ===== LOOP: generic gate-log signature (config driven) =====
 GDIR=$TMP/gate; mkdir -p "$GDIR"
@@ -148,6 +148,29 @@ for i in 1 2 3; do printf 'start\nFAIL SuiteB: boom \$i\n' > "$GDIR/gate-\$i.log
 EOF
 ww lp FAKE_MODIFY="$TMP/mod-gatelogs.sh" GATE_LOG_DIR="$GDIR" GATE_GLOB='gate-*.log' OK_RE='ALL GOOD' ERR_RE='^FAIL ' SIG_SED='s/[0-9]+$//' FAKE_SLEEP=8
 check "LOOP: same failure signature in 3 gate logs wakes, exit 11" "$([ "$RC" = 11 ] && has "$(first)" 'WATCH LOOP'; echo $?)" "rc=$RC out=$OUT"
+
+# ===== SCOPE / IDLE / CAP / CHECK-STALL / config errors / default SIG_SED =====
+echo '^src/' > "$TMP/allow-src"
+cat > "$TMP/mod-outscope.sh" <<'EOF'
+mkdir -p "$1/other"; echo x > "$1/other/stray.txt"
+EOF
+WT=$(mkwt sc); LB=$TMP/sc/log; mkdir -p "$TMP/sc"; echo "30 x" > "$LB.budget"
+OUT=$(env FAKE_MODIFY="$TMP/mod-outscope.sh" FAKE_SLEEP=6 bash "$SCRIPTS/supervise.sh" --config "$CONF" run "$WT" "$TMP/allow-src" "$LB" /dev/null 2>&1); RC=$?
+check "SCOPE: change outside the allow list wakes, exit 10" "$([ "$RC" = 10 ] && has "$(first)" 'WATCH SCOPE' && has "$OUT" 'other/stray.txt'; echo $?)" "rc=$RC out=$OUT"
+ww idle IDLE_LIMIT=2 FAKE_SLEEP=10
+check "IDLE: no log growth for IDLE_LIMIT wakes, exit 12" "$([ "$RC" = 12 ] && has "$(first)" 'WATCH IDLE'; echo $?)" "rc=$RC out=$OUT"
+ww cap CAP_AT=2 FAKE_SLEEP=10
+check "CAP: run limit wakes, exit 15" "$([ "$RC" = 15 ] && has "$(first)" 'WATCH CAP'; echo $?)" "rc=$RC out=$OUT"
+ww stall CHECK_AT=2 FAKE_SLEEP=10
+check "CHECK-STALL: check point without log growth wakes, exit 13" "$([ "$RC" = 13 ] && has "$(first)" 'WATCH CHECK-STALL'; echo $?)" "rc=$RC out=$OUT"
+OUT=$(bash "$SCRIPTS/supervise.sh" --config "$TMP/no-such.conf" attach "$WT" "$ALLOW" "$LB" 2>&1); RC=$?
+check "unreadable --config refuses, exit 2" "$([ "$RC" = 2 ] && has "$OUT" WATCH-REFUSED; echo $?)" "rc=$RC out=$OUT"
+GDIR2=$TMP/gate2; mkdir -p "$GDIR2"
+cat > "$TMP/mod-gatelogs2.sh" <<EOF
+printf 'start\nerror: hung 1.2 seconds\n' > "$GDIR2/g-1.log"; printf 'start\nerror: hung 3 seconds\n' > "$GDIR2/g-2.log"; printf 'start\nerror: hung 9s\n' > "$GDIR2/g space-3.log"
+EOF
+ww lp2 FAKE_MODIFY="$TMP/mod-gatelogs2.sh" GATE_LOG_DIR="$GDIR2" GATE_GLOB='g*.log' OK_RE='ALL GOOD' ERR_RE='^error:' FAKE_SLEEP=8
+check "LOOP with the default SIG_SED: timings differ, one signature; path with a space works" "$([ "$RC" = 11 ] && has "$(first)" 'WATCH LOOP'; echo $?)" "rc=$RC out=$OUT"
 
 # ===== narrative.py =====
 cp "$SAMPLES/streamA-falsepos.jsonl" "$TMP/nar.watchdog.log"; cp "$SAMPLES/plain-real-quota.stderr" "$TMP/nar.watchdog.log.stderr"

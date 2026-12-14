@@ -14,6 +14,7 @@ HOST_LOCK=${HOST_LOCK:-}                         # a directory; while it exists,
 
 # --- timing (seconds; defaults shown) ---------------------------------------------------------------------
 # IDLE_LIMIT=300  POLL=30  CHECK_AT="600 1200 1800 2400 3000"  CAP_AT=3600  EARLY_WINDOW=600  BUDGET_UNIT=60
+# CHECK_WAKE=1 wakes at every check point (default: only on stall)
 # LOOP_N=3  GATELOOP_N=3   (2 is only ever recorded as SHADOW; lowering these produced false alarms in a backtest)
 
 # --- gate audit (optional): one JSON object per line written by your test/build gate ----------------------------
@@ -24,7 +25,7 @@ AUDIT=${AUDIT:-}                                 # path to the jsonl; empty disa
 
 # --- gate logs (optional): LOOP = the same first error line in >= LOOP_N failing gate logs -------------------------
 # GATE_LOG_DIR=/path/to/logs  GATE_GLOB='gate-*.log'  OK_RE='BUILD SUCCESSFUL'  ERR_RE='^FAIL |^error: '
-# SIG_SED='s/[0-9]+(\.[0-9]+)? ?s\b//g'          # normalizes a line into a signature (drop timings, counts)
+# SIG_SED='s/[0-9]+(\.[0-9]+)? ?s([^a-zA-Z]|$)/\2/g'  # normalizes a line into a signature (drop timings, counts); avoid \b, BSD sed lacks it
 # A per-worktree rule is plain bash, because this file is sourced after $WT is known:
 #   case "$(basename "$WT")" in android-*) GATE_GLOB="gate-$(basename "$WT")-*.log"; OK_RE='BUILD SUCCESSFUL' ;; esac
 

@@ -12,6 +12,8 @@
 # `attach` re-attaches to a run that is still going after an event; events already reported are not reported again
 # (state lives in <logbase>.ack). Without a .budget file `attach` simply skips the budget events.
 #
+# Refusals (exit 2, first line `WATCH-REFUSED ...`): missing/invalid .budget, no runner, unreadable --config.
+# Optional: CHECK_WAKE=1 wakes at every check point instead of only on stall.
 # Exit events. The first output line is always `WATCH <EVENT> ...`; only a few lines follow, details are in files.
 #   DONE         0   runner exited (prints the first lines of <logbase>.result.txt)
 #   SCOPE       10   worktree has changes outside the allow list (git status, untracked included)
@@ -42,12 +44,12 @@ if [ "${1:-}" = "--config" ]; then CONF=${2:-}; shift 2; fi
 [ $# -ge 4 ] || { echo "usage: supervise.sh [--config FILE] run|attach <worktree> <allow-regex-file> <logbase> [<prompt> [runner args...]]"; exit 2; }
 MODE=$1; WT=$2; ALLOW=$3; LOG=$4; shift 4
 # shellcheck disable=SC1090
-[ -n "$CONF" ] && . "$CONF"
+if [ -n "$CONF" ]; then [ -r "$CONF" ] || { echo "WATCH-REFUSED config not readable: $CONF"; exit 2; }; . "$CONF"; fi
 
 : "${RUNNER_DIR:=}"; : "${SUPERVISE_RUNNER:=}"; : "${HOST_LOCK:=}"; : "${NOTES_DIR:=$(dirname "$LOG")}"
 : "${IDLE_LIMIT:=300}"; : "${POLL:=30}"; : "${CHECK_AT:=600 1200 1800 2400 3000}"; : "${CAP_AT:=3600}"; : "${BUDGET_UNIT:=60}"
 : "${EARLY_WINDOW:=600}"; : "${LOOP_N:=3}"; : "${GATELOOP_N:=3}"
-: "${GATE_LOG_DIR:=$(dirname "$LOG")}"; : "${GATE_GLOB:=}"; : "${OK_RE:=}"; : "${ERR_RE:=}"; : "${SIG_SED:=s/[0-9]+(\.[0-9]+)? ?(seconds|s)\b//g}"
+: "${GATE_LOG_DIR:=$(dirname "$LOG")}"; : "${GATE_GLOB:=}"; : "${OK_RE:=}"; : "${ERR_RE:=}"; : "${SIG_SED:=s/[0-9]+(\.[0-9]+)? ?(seconds|s)([^a-zA-Z]|$)/\3/g}"
 : "${AUDIT:=}"; : "${AUDIT_TS_FIELD:=ts}"; : "${AUDIT_CWD_FIELD:=cwd}"; : "${AUDIT_OP_FIELD:=op}"
 : "${AUDIT_TARGET_FIELDS:=only action scope}"; : "${AUDIT_EXIT_FIELD:=exit}"
 : "${NARRATIVE:=$SELF_DIR/narrative.py}"; : "${WATCH_SH:=$SELF_DIR/watch.sh}"
@@ -157,8 +159,12 @@ while kill -0 "$PID" 2>/dev/null; do
   # LOOP: failing gate logs written since the run started, grouped by their first error line (needs GATE_GLOB)
   if [ -n "$GATE_GLOB" ] && [ -n "$ERR_RE" ]; then
     files=$(find "$GATE_LOG_DIR" -maxdepth 1 -name "$GATE_GLOB" -newer "$LOG.start" 2>/dev/null)
-    [ -n "$files" ] && [ -n "$OK_RE" ] && files=$(printf '%s\n' "$files" | xargs grep -L -E "$OK_RE" 2>/dev/null)
-    sigs=""; [ -n "$files" ] && sigs=$(printf '%s\n' "$files" | xargs grep -h -m1 -E "$ERR_RE" 2>/dev/null | sed -E "$SIG_SED" | sort | uniq -c)
+    # read line by line so paths with spaces survive; logs matching OK_RE passed and are skipped
+    sigs=$(printf '%s\n' "$files" | while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      if [ -n "$OK_RE" ] && grep -q -E "$OK_RE" "$f" 2>/dev/null; then continue; fi
+      grep -h -m1 -E "$ERR_RE" "$f" 2>/dev/null
+    done | sed -E "$SIG_SED" | sort | uniq -c)
     sig=$(echo "$sigs" | awk -v n="$LOOP_N" '$1>=n' | head -1)
     if [ -n "$sig" ] && alert LOOP "$(echo "$sig" | sed -E "s/^ *[0-9]+ //" | cksum)"; then echo "WATCH LOOP pid=$PID"; echo "$sig" | cut -c1-300; fin 11; fi
     s2=$(echo "$sigs" | awk '$1==2' | head -1)
