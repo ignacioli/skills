@@ -1,0 +1,38 @@
+# supervise.conf — project values for scripts/supervise.sh (a bash file, sourced).
+# Use VAR=${VAR:-value} so an environment variable can still override a value.
+
+# --- runner -------------------------------------------------------------------------------------------
+# supervise.sh run starts:  <runner> <worktree> <prompt> <logbase> [extra args]
+# The runner must write <logbase>.watchdog.log (+ optional .watchdog.log.stderr). A bare name is looked up in RUNNER_DIR;
+# the RUNNER environment variable overrides SUPERVISE_RUNNER per call.
+RUNNER_DIR=${RUNNER_DIR:-/path/to/your/bin}
+SUPERVISE_RUNNER=${SUPERVISE_RUNNER:-my-agent-run.sh}
+
+# --- where notes and the host lock live -----------------------------------------------------------------
+NOTES_DIR=${NOTES_DIR:-/path/to/notes}          # <run>.notes.md is expected here (run = basename of the logbase)
+HOST_LOCK=${HOST_LOCK:-}                         # a directory; while it exists, silence is "a gate is running", not IDLE
+
+# --- timing (seconds; defaults shown) ---------------------------------------------------------------------
+# IDLE_LIMIT=300  POLL=30  CHECK_AT="600 1200 1800 2400 3000"  CAP_AT=3600  EARLY_WINDOW=600  BUDGET_UNIT=60
+# LOOP_N=3  GATELOOP_N=3   (2 is only ever recorded as SHADOW; lowering these produced false alarms in a backtest)
+
+# --- gate audit (optional): one JSON object per line written by your test/build gate ----------------------------
+# Fields used: timestamp, working directory, operation, a target, exit code. GATELOOP fires when the same
+# "<op>:<target>" fails GATELOOP_N times in a row for this worktree.
+AUDIT=${AUDIT:-}                                 # path to the jsonl; empty disables GATELOOP and the audit part of CHECK
+# AUDIT_TS_FIELD=ts AUDIT_CWD_FIELD=cwd AUDIT_OP_FIELD=op AUDIT_TARGET_FIELDS="only action scope" AUDIT_EXIT_FIELD=exit
+
+# --- gate logs (optional): LOOP = the same first error line in >= LOOP_N failing gate logs -------------------------
+# GATE_LOG_DIR=/path/to/logs  GATE_GLOB='gate-*.log'  OK_RE='BUILD SUCCESSFUL'  ERR_RE='^FAIL |^error: '
+# SIG_SED='s/[0-9]+(\.[0-9]+)? ?s\b//g'          # normalizes a line into a signature (drop timings, counts)
+# A per-worktree rule is plain bash, because this file is sourced after $WT is known:
+#   case "$(basename "$WT")" in android-*) GATE_GLOB="gate-$(basename "$WT")-*.log"; OK_RE='BUILD SUCCESSFUL' ;; esac
+
+# --- error signatures (extended regex, case-insensitive) ----------------------------------------------------------
+# Defaults are generic. Add your gate's own wording. They are matched against the agent's OWN output only; file contents
+# the agent read, prompts and tool results are excluded (see narrative.py).
+# QUOTA_RE='usage limit|quota exceeded|Too Many Requests|rate.?limit'
+# AUTH_RE='401 Unauthorized|Not logged in|refresh token|stream disconnected'
+ENV_RE=${ENV_RE:-'Operation not permitted|\bEPERM\b|ECONNREFUSED'}   # also scanned in shell command output
+# STRIP_RE='harmless boilerplate that contains a signature word'      # deleted from a line before matching
+# IGNORE_RE='echo |print\('                                            # lines matching this are skipped

@@ -121,6 +121,18 @@ Otherwise 2–3 lines: the level, the evidence (key and value, plus the log samp
 
 Run one final patrol: `process_alive=no` is now expected, not a finding. Check the table's scope, forbid, assertion and skip rows against the final diff, then report to the human before accepting the work, and hand the diff to normal review. Stop the timer.
 
+## Supervise: event-driven patrol with no timer tokens
+
+`scripts/supervise.sh` runs (or attaches to) the agent and polls with plain shell; the caller is woken only when it exits, one exit per event. It never kills, signals or messages the agent. Use it when you launch the agent yourself and want a wake-up on real events instead of a timer patrol.
+
+```bash
+echo "45 deliver X | unit tests | 2 rounds | stop on 2 failures" > <logbase>.budget   # mandatory: "<minutes> <budget text>"
+bash "<skill-dir>/scripts/supervise.sh" --config <conf> run <worktree> <allow-regex-file> <logbase> <prompt>
+bash "<skill-dir>/scripts/supervise.sh" --config <conf> attach <worktree> <allow-regex-file> <logbase>   # after handling an event
+```
+
+Events (first output line `WATCH <EVENT>`): DONE 0, SCOPE 10, LOOP/GATELOOP 11, IDLE 12, CHECK-STALL 13, EARLY 14, CAP 15, QUOTA 16, BUDGET 17 (1.0x budget: direction checkpoint), BUDGET-OVER 18 (1.5x: stop and self-check), DRIFT 19 (assertions deleted, skip markers or commented-out assertions added). Weaker signals (test-to-source ratio, new test infrastructure, two failures in a row) are only written to `<logbase>.checks` as `SHADOW ...` lines: backtests showed they false-alarm on healthy runs and miss real ones. `scripts/watch-summary.sh <prefix>` totals wakes per event for a phase (the friction ledger); a new signal that woke you more than twice with no real hit should be demoted to record-only. Details, config keys and the per-event reading: `USAGE.md`; project values: `templates/supervise.conf.example`. Self-test: `bash scripts/tests/run.sh`.
+
 ## Relation to other skills
 
 - `ig-speckit-overrides` makes each checkpoint carry **Done when / Proven by** evidence; this skill is the in-flight check between checkpoints and does not replace that evidence.

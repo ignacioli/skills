@@ -80,3 +80,27 @@ Then it waits for the human.
 ## When the agent exits
 
 Run one more patrol: `process_alive=no` is now expected. Check the scope, forbid, assertion and skip rows against the final diff, report, and stop the timer.
+
+## Supervise: events, config, shadow records
+
+`supervise.sh` is for a run you launch yourself. Everything project specific comes from a sourced config (`templates/supervise.conf.example`): runner and its directory, notes directory, host lock, gate audit file and field names, gate log patterns, signature overrides.
+
+| Event | Exit | Meaning | Usual response |
+|---|---|---|---|
+| DONE | 0 | runner exited | read the report summary |
+| SCOPE | 10 | changes outside the allow list | inspect the diff; allow or stop |
+| LOOP / GATELOOP | 11 | same failure signature in >= 3 gate logs / same audited target failed 3 times in a row | stop, diagnose |
+| IDLE | 12 | no log growth, host lock free | check whether it is asking a question |
+| CHECK-STALL | 13 | at a check point: no log growth, or no diff and no audit change | read last narrative, `git status` |
+| EARLY | 14 | error signature in the agent's own output in the first minutes | fix environment or prompt |
+| CAP | 15 | run limit reached | stop and reassess |
+| QUOTA | 16 | quota or rate limit (whole run, plus one scan after exit) | switch agent; read `<logbase>.narrative.md` first |
+| BUDGET | 17 | 1.0x of the start budget | direction check against the budget line |
+| BUDGET-OVER | 18 | 1.5x of the start budget | stop; answer the pause self-check questions |
+| DRIFT | 19 | assertions deleted, skip markers added, commented-out assertions added | see the deleted assertions; ask why |
+
+How signatures are matched: only the agent's own words and errors, never prompts, file contents it read, or tool results. Shell command output is scanned only for environment signatures (a sandbox failure shows up there). Parsing rules are at the top of `scripts/narrative.py`.
+
+Shadow records (`<logbase>.checks`, lines starting `SHADOW`): `DRIFT` (ratio, infra, test_added, assert_del, skip_add), `GATELOOP2`, `LOOP2`. They never wake; read them when a phase went badly, and use `watch-summary.sh <prefix> --hits EVENT=n` at the phase end to write "N wakes, M from new signals, K real hits".
+
+Hand-over: before any exit event `<logbase>.narrative.md` is written (the agent's last 40 segments, at most 12 KB). `NOTES missing` in the output means `<notes-dir>/<run>.notes.md` was not written; ask the next agent to read both files before it starts.
