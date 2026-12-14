@@ -36,8 +36,8 @@
 #                    Record-only by default (`SHADOW EARLY` in <logbase>.checks); EARLY_WAKE=1 restores the wake.
 #   CAP         15   elapsed >= CAP_AT: stop the agent and reassess
 #   QUOTA       16   quota / rate-limit signature, checked for the whole run and once more after the runner exits
-#   BUDGET      17   elapsed reached 1.0x the start budget: direction checkpoint
-#   BUDGET-OVER 18   elapsed reached 1.5x the start budget: stop and do a pause self-check
+#   BUDGET      17   elapsed (plus the --prior chain's active time) reached 1.0x the start budget: direction checkpoint
+#   BUDGET-OVER 18   the same total reached 1.5x the start budget: stop and do a pause self-check
 #   DRIFT       19   at a check point (via watch.sh): assertions deleted, skip markers added or commented-out assertions
 #                    added. test_to_source_ratio / new_test_infra_count / test_added_lines are only written to
 #                    <logbase>.checks as `SHADOW DRIFT ...`, never wake.
@@ -111,20 +111,23 @@ if [ -n "$ROLE" ]; then echo "$ROLE" > "$LOG.role"; else ROLE=$(head -1 "$LOG.ro
 while IFS= read -r p; do
   [ -n "$p" ] && ! grep -qxF -- "$p" "$LOG.prior" 2>/dev/null && echo "$p" >> "$LOG.prior"
 done <<< "$PRIOR_ARGS"
-# active seconds a finished (or still running) run spent, plus its own predecessors; depth-limited against cycles
+# active seconds a run spent (start to its latest log write, or to now while its pid lives), plus its own predecessors;
+# each logbase is counted once per chain and the depth is limited. PRIOR_S is computed once, when this run starts or attaches.
 mt() { stat -f%m "$1" 2>/dev/null || stat -c%Y "$1" 2>/dev/null || echo 0; }
-run_secs() { # logbase depth
-  local b=$1 d=$2 s e m f t=0 p pp
+run_secs() { # logbase depth seen ("|a|b|": logbases already counted on this chain, so a cycle is counted once)
+  local b=$1 d=$2 seen=${3:-|} s e m f t=0 p pp
   [ "$d" -gt 8 ] && { echo 0; return; }
+  case "$seen" in *"|$b|"*) echo 0; return ;; esac
+  seen="$seen$b|"
   s=$(cat "$b.start" 2>/dev/null); [ -n "$s" ] || { echo 0; return; }
   pp=$(cat "$b.pid" 2>/dev/null)
   if [ -n "$pp" ] && kill -0 "$pp" 2>/dev/null; then e=$(date +%s)
   else e=$s; for f in "$b.result.txt" "$b.watchdog.log" "$b.watchdog.log.stderr"; do [ -e "$f" ] && { m=$(mt "$f"); [ "$m" -gt "$e" ] && e=$m; }; done; fi
-  while IFS= read -r p; do [ -n "$p" ] && t=$(( t + $(run_secs "$p" $(( d + 1 )) ) )); done < "$b.prior" 2>/dev/null
+  while IFS= read -r p; do [ -n "$p" ] && t=$(( t + $(run_secs "$p" $(( d + 1 )) "$seen") )); done < "$b.prior" 2>/dev/null
   echo $(( e - s + t ))
 }
 PRIOR_S=0
-while IFS= read -r p; do [ -n "$p" ] && PRIOR_S=$(( PRIOR_S + $(run_secs "$p" 1) )); done < "$LOG.prior" 2>/dev/null
+while IFS= read -r p; do [ -n "$p" ] && PRIOR_S=$(( PRIOR_S + $(run_secs "$p" 1 "|$LOG|") )); done < "$LOG.prior" 2>/dev/null
 [ -f "$LOG.ack" ] || : > "$LOG.ack"
 BUDGET_S=0; bm=$(budget_min); [ -n "$bm" ] && BUDGET_S=$(( bm * BUDGET_UNIT ))
 BASE=$(cat "$LOG.base" 2>/dev/null)

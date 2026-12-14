@@ -198,7 +198,14 @@ WT=$(mkwt rofl); LB=$TMP/rofl/log; mkdir -p "$TMP/rofl"; echo "30 x" > "$LB.budg
 OUT=$(env CHECK_AT=2 FAKE_SLEEP=5 bash "$SCRIPTS/supervise.sh" --config "$CONF" --role review run "$WT" "$ALLOW" "$LB" /dev/null 2>&1); RC=$?
 r1=$RC; role=$(cat "$LB.role" 2>/dev/null)
 OUT=$(env CHECK_AT=999 bash "$SCRIPTS/supervise.sh" --config "$CONF" attach "$WT" "$ALLOW" "$LB" 2>&1); RC=$?
-check "--role flag: stored in .role, run reaches DONE; attach inherits it" "$([ "$r1" = 0 ] && [ "$role" = review ] && [ "$RC" = 0 ]; echo $?)" "r1=$r1 role=$role rc=$RC"
+check "--role flag: stored in .role and the run reaches DONE" "$([ "$r1" = 0 ] && [ "$role" = review ]; echo $?)" "r1=$r1 role=$role rc=$RC"
+for rr in review impl; do
+  WT=$(mkwt att-$rr); LB=$TMP/att-$rr/log; mkdir -p "$TMP/att-$rr"; echo "30 x" > "$LB.budget"
+  OUT=$(env IDLE_LIMIT=2 FAKE_SLEEP=14 bash "$SCRIPTS/supervise.sh" --config "$CONF" --role $rr run "$WT" "$ALLOW" "$LB" /dev/null 2>&1); r1=$?
+  OUT=$(env CHECK_AT=1 bash "$SCRIPTS/supervise.sh" --config "$CONF" attach "$WT" "$ALLOW" "$LB" 2>&1); RC=$?
+  if [ $rr = review ]; then check "attach inherits the stored role: a stalled check point stays silent (reaches DONE)" "$([ "$r1" = 12 ] && [ "$RC" = 0 ] && grep -q 'SHADOW CHECK-STALL-READONLY' "$LB.checks"; echo $?)" "r1=$r1 rc=$RC out=$OUT"
+  else check "attach with a non-read-only stored role: the same stall wakes CHECK-STALL (exit 13)" "$([ "$r1" = 12 ] && [ "$RC" = 13 ]; echo $?)" "r1=$r1 rc=$RC out=$OUT"; fi
+done
 # 2. Codex reconnect window: silence right after `Reconnecting... n/m` is not an IDLE wake; silence past the window is
 ww rc-hang IDLE_LIMIT=2 RECONNECT_WINDOW=5 FAKE_STDERR="$SAMPLES/plain-reconnect.stderr" FAKE_SLEEP=25
 nrc=$(grep -c 'SHADOW IDLE-RECONNECT' "$LB.checks" 2>/dev/null)
@@ -210,8 +217,9 @@ ww rc-none IDLE_LIMIT=2 RECONNECT_WINDOW=60 FAKE_SLEEP=10
 check "no reconnect line: IDLE wakes at IDLE_LIMIT regardless of RECONNECT_WINDOW (exit 12)" "$([ "$RC" = 12 ] && has "$(first)" 'WATCH IDLE'; echo $?)" "rc=$RC out=$OUT"
 n=$(python3 -I "$SCRIPTS/narrative.py" --scan "$TMP/rc-hang/log" reconnect | wc -l | tr -d ' ')
 check "narrative --scan reconnect counts every Reconnecting line (2 in the sample)" "$([ "$n" = 2 ]; echo $?)" "n=$n"
-n=$(python3 -I "$SCRIPTS/narrative.py" --scan "$TMP/fp-plain/log" reconnect | wc -l | tr -d ' ')
-check "reconnect scan ignores keyword text inside exec/user blocks" "$([ "$n" = 0 ]; echo $?)" "n=$n"
+mkdir -p "$TMP/rcblk"; cp "$SAMPLES/plain-reconnect-in-blocks.stderr" "$TMP/rcblk/log.watchdog.log.stderr"
+n=$(python3 -I "$SCRIPTS/narrative.py" --scan "$TMP/rcblk/log" reconnect | wc -l | tr -d ' ')
+check "reconnect lines inside exec/user blocks are not counted (fixture has 3 such lines)" "$([ "$n" = 0 ]; echo $?)" "n=$n"
 # 3. cumulative budget over a chain of runs
 mkpred() { # name start_age_s [prior...]: a finished predecessor that ran <age> seconds
   local b=$TMP/$1/log; mkdir -p "$TMP/$1"; echo $(( $(date +%s) - $2 )) > "$b.start"; echo 999999 > "$b.pid"; : > "$b.result.txt"
@@ -227,14 +235,14 @@ wprior cum1 4 "$TMP/prior1/log"
 check "predecessor 5-6 s + this run vs 6 s budget: BUDGET 1.0x wakes early (exit 17) on cumulative time" "$([ "$RC" = 17 ] && has "$(first)" 'WATCH BUDGET 1.0x' && has "$OUT" 'cumulative=' && has "$OUT" 'prior '; echo $?)" "rc=$RC out=$OUT"
 wprior cum0 4
 check "same run without --prior: no budget wake, DONE (negative)" "$([ "$RC" = 0 ] && has "$(first)" 'WATCH DONE'; echo $?)" "rc=$RC out=$OUT"
-mkpred prior2 3; sleep 1; touch "$TMP/prior2/log.result.txt"
-mkpred prior3 3 "$TMP/prior2/log"; sleep 1; touch "$TMP/prior3/log.result.txt"
-wprior cum2 4 "$TMP/prior3/log"
-check "chain: predecessor's own predecessor is followed (3+4 s) -> BUDGET wakes" "$([ "$RC" = 17 ] || [ "$RC" = 18 ]; echo $?)" "rc=$RC out=$OUT"
+mkpred prior2 5; mkpred prior3 2 "$TMP/prior2/log"; mkpred prior4 2
+wprior cum2 2 "$TMP/prior3/log"
+check "chain: predecessor's own predecessor is followed (2+5 s vs 6 s budget) -> BUDGET 1.0x" "$([ "$RC" = 17 ] && has "$OUT" 'prior 7s'; echo $?)" "rc=$RC out=$OUT"
+wprior cum2b 2 "$TMP/prior4/log"
+check "chain negative: same direct predecessor (2 s) without a chain behind it -> no wake, DONE" "$([ "$RC" = 0 ] && has "$(first)" 'WATCH DONE'; echo $?)" "rc=$RC out=$OUT"
 mkpred cyc 2 "$TMP/cyc/log"
 wprior cum3 2 "$TMP/cyc/log"
-check "a predecessor cycle terminates (depth guard), run reaches DONE or a budget wake" "$([ "$RC" = 0 ] || [ "$RC" = 17 ] || [ "$RC" = 18 ]; echo $?)" "rc=$RC out=$OUT"
-OUT=$(env CHECK_AT=999 bash "$SCRIPTS/supervise.sh" --config "$CONF" attach "$WT" "$ALLOW" "$LB" 2>&1)
+check "a predecessor cycle is counted once (2 s, not 2 s x depth): run reaches DONE" "$([ "$RC" = 0 ] && has "$(first)" 'WATCH DONE'; echo $?)" "rc=$RC out=$OUT"
 check ".prior is stored in the run's state for attach" "$([ -s "$TMP/cum2/log.prior" ]; echo $?)" "$(cat "$TMP/cum2/log.prior" 2>/dev/null)"
 # 4. EARLY is record-only by default; EARLY_WAKE=1 restores the wake (positive case is the real-eperm check above)
 ww earlyq FAKE_LOG="$SAMPLES/streamA-real-eperm.jsonl" FAKE_SLEEP=8
@@ -247,7 +255,7 @@ check "QUOTA is unaffected by EARLY_WAKE=0 (still exit 16)" "$([ "$RC" = 16 ]; e
 mkdir -p "$TMP/sum"; SC=$TMP/sum/ph2; printf 'SHADOWEARLY:1\nSHADOWIDLE:2\n' > "$SC-r1.ack"
 printf '10:00:00 SHADOW EARLY x\n10:00:01 SHADOW IDLE-RECONNECT 5s\n10:00:02 SHADOW CHECK-STALL-READONLY CHECK 600s\n' > "$SC-r1.checks"
 sm=$(bash "$SCRIPTS/watch-summary.sh" "$SC-r" 2>&1)
-check "watch-summary: record-only EARLY / IDLE-RECONNECT / read-only stall are SHADOW rows, 0 wakes" "$(has "$sm" '0 wakes' && has "$sm" 'IDLE' && has "$sm" 'CHECK-STALL' && has "$sm" 'EARLY'; echo $?)" "$sm"
+check "watch-summary: record-only EARLY / IDLE-RECONNECT / read-only stall are 0-wake, 1-SHADOW rows of EARLY / IDLE / CHECK-STALL" "$(has "$sm" ' 0 wakes' && grep -qE '^EARLY +0 +1 ' <<<"$sm" && grep -qE '^IDLE +0 +1 ' <<<"$sm" && grep -qE '^CHECK-STALL +0 +1 ' <<<"$sm" && ! grep -qE '^(IDLE-RECONNECT|CHECK-STALL-READONLY)' <<<"$sm"; echo $?)" "$sm"
 
 # ===== watch-summary.sh =====
 SB=$TMP/sum/ph1; mkdir -p "$TMP/sum"

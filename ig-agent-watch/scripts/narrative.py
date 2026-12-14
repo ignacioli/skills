@@ -3,7 +3,7 @@
 
 Usage:
   narrative.py <logbase>                 write <logbase>.narrative.md (last 40 segments, <= 12 KB)
-  narrative.py --scan <logbase> <kind>   print lines of the agent's own output that match a signature (max 5)
+  narrative.py --scan <logbase> <kind>   print lines of the agent's own output that match a signature (max 5; kind reconnect prints every hit)
       kind = quota   quota / rate limit (QUOTA_RE)      scans err/plain lines only; used for the whole run
              auth    auth / network (AUTH_RE)           scans err/plain lines only; used in the EARLY window
              env     environment / permission (ENV_RE)  scans err/plain lines plus shell command output
